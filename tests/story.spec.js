@@ -104,6 +104,14 @@ test("sound is gesture-only, can be muted during the intro, and resumes only whe
   await page.goto("./");
   expect(await page.evaluate(() => window.audioContexts.length)).toBe(0);
   await page.locator("#enter-sound").click();
+  await expect(page.locator("#entrance")).toHaveClass(/running/);
+  if (await page.locator("#sound").getAttribute("aria-pressed") === "false") {
+    await expect(page.locator("#audio-status")).toContainText("Sound playback is unavailable");
+    await expect(page.locator("#intro-mute")).toBeHidden();
+    await page.locator("#skip-intro").click();
+    await expect(page.locator("#entrance")).not.toBeVisible();
+    return;
+  }
   await expect(page.locator("#intro-mute")).toBeVisible();
   expect(await page.evaluate(() => window.audioContexts[0].state)).toBe("running");
   await page.locator("#intro-mute").click();
@@ -131,6 +139,59 @@ test("missing audio and narration have explicit, readable fallbacks", async ({ p
   await expect(page.locator("#replay-script")).not.toBeEmpty();
 });
 
+test("narration uses the selected voice and ignores stale callbacks after navigation", async ({ page }) => {
+  await page.addInitScript(() => {
+    class TestUtterance { constructor(text) { this.text = text; } }
+    const voices = [{ name: "Test Australian voice", lang: "en-AU", voiceURI: "test-au" }];
+    window.spokenUtterances = [];
+    window.speechCancellations = 0;
+    Object.defineProperty(window, "SpeechSynthesisUtterance", { value: TestUtterance });
+    Object.defineProperty(window, "speechSynthesis", { value: {
+      getVoices: () => voices,
+      addEventListener() {},
+      cancel() { window.speechCancellations++; },
+      speak(utterance) { window.spokenUtterances.push(utterance); },
+    } });
+  });
+  await skipEntrance(page);
+  await page.locator("#replay").click();
+  await page.locator("#voice").selectOption("test-au");
+  await page.locator("#narrate").click();
+  expect(await page.evaluate(() => ({
+    voice: window.spokenUtterances[0].voice.voiceURI,
+    text: window.spokenUtterances[0].text,
+  }))).toEqual({ voice: "test-au", text: expect.stringContaining("Authentication for humans.") });
+  expect(await page.evaluate(() => window.spokenUtterances[0].text.includes("(A distant bell"))).toBe(false);
+  await expect(page.locator("#narrate")).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#replay-next").click();
+  await expect(page.locator("#narrate")).toHaveAttribute("aria-pressed", "false");
+  await page.locator("#narrate").click();
+  await page.evaluate(() => window.spokenUtterances[0].onend());
+  await expect(page.locator("#narrate")).toHaveAttribute("aria-pressed", "true");
+  await page.evaluate(() => window.spokenUtterances[1].onerror({ error: "voice-unavailable" }));
+  await expect(page.locator("#speech-status")).toContainText("voice-unavailable");
+  await expect(page.locator("#narrate")).toHaveAttribute("aria-pressed", "false");
+  await page.locator("#narrate").click();
+  const cancellations = await page.evaluate(() => window.speechCancellations);
+  await page.locator("#close-replay").click();
+  await expect.poll(() => page.evaluate(() => window.speechCancellations)).toBeGreaterThan(cancellations);
+});
+
+test("pending audio startup does not block the intro", async ({ page }) => {
+  await page.addInitScript(() => {
+    const Audio = window.AudioContext;
+    window.AudioContext = class extends Audio {
+      resume() { return new Promise(() => {}); }
+    };
+  });
+  await page.goto("./");
+  await page.locator("#enter-sound").click();
+  await expect(page.locator("#entrance")).toHaveClass(/running/);
+  await expect(page.locator("#audio-status")).toContainText("Sound playback is unavailable");
+  await expect(page.locator("#sound")).toHaveAttribute("aria-pressed", "false");
+  await page.locator("#skip-intro").click();
+  await expect(page.locator("#title")).toBeFocused();
+});
 test("story works without JavaScript and all original art and resources survive", async ({ browser, baseURL }, testInfo) => {
   const context = await browser.newContext({ javaScriptEnabled: false, viewport: testInfo.project.use.viewport });
   const page = await context.newPage();

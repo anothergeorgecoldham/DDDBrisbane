@@ -77,12 +77,27 @@
           return;
         }
       }
+      let startupTimer;
       try {
-        if (this.context) await this.context[enabled ? "resume" : "suspend"]();
+        if (this.context && enabled) {
+          await Promise.race([
+            this.context.resume(),
+            new Promise((_, reject) => {
+              startupTimer = setTimeout(() => reject(new Error("Audio startup timed out")), 1500);
+            }),
+          ]);
+        } else if (this.context) await this.context.suspend();
       } catch (error) {
         console.error("Sound playback failed:", error);
-        audioStatus.textContent = "Sound playback is unavailable. The story is still readable.";
+        if (this.context) this.context.suspend().catch((suspendError) => console.error("Could not suspend unavailable audio:", suspendError));
+        this.enabled = false;
+        clearInterval(this.pulse);
+        soundButton.setAttribute("aria-pressed", "false");
+        $("span", soundButton).textContent = "off";
+        audioStatus.textContent = "Sound playback is unavailable. Continue silently or try Sound again.";
         return;
+      } finally {
+        clearTimeout(startupTimer);
       }
       this.enabled = enabled;
       soundButton.setAttribute("aria-pressed", String(enabled));

@@ -27,11 +27,11 @@ The test server is development-only. Install the test tools and Chromium once, t
 
 ```sh
 npm ci
-npx playwright install chromium
+npx playwright install chromium firefox webkit
 npm test
 ```
 
-Playwright checks desktop (1440 x 900), mobile (390 x 844), a 320px layout, all four door outcomes, replay and focus restoration, reduced motion, audio opt-in/fallbacks, no-JavaScript reading, automated axe accessibility, project-relative assets and the PDF. Screenshots are attached to the test results; set `SCREENSHOT_DIR` to retain named review frames elsewhere. Automated audio checks do not replace listening or testing a real device's speech voices.
+Playwright checks Chromium desktop (1440 x 900) and mobile (390 x 844), Firefox desktop, and WebKit desktop and mobile, plus a 320px layout in each project. Coverage includes all four door outcomes, replay and focus restoration, reduced motion, audio opt-in/fallbacks (including stalled startup), narration voice selection/cancellation/error handling, no-JavaScript reading, automated axe accessibility, project-relative assets and the PDF. On Linux, missing browser libraries can be installed with `npx playwright install-deps firefox webkit`. WebKit testing is not a substitute for Safari on an Apple device. Screenshots are attached to the test results; set `SCREENSHOT_DIR` to retain named review frames elsewhere. Automated audio checks do not replace listening, a manual screen-reader pass or testing a real device's speech voices.
 
 ## Publishing
 
