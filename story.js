@@ -15,6 +15,7 @@
     name: element.dataset.name,
     light: Number(element.dataset.light),
     energy: Number(element.dataset.energy),
+    seconds: Number(element.dataset.seconds),
     title: readableText($("h1,h2", element)),
     recap: readableText($(".recap", element)),
     direction: element.dataset.direction,
@@ -23,6 +24,14 @@
   }));
   const soundButton = $("#sound");
   const audioStatus = $("#audio-status");
+  function syncSound(enabled, message) {
+    soundButton.setAttribute("aria-pressed", String(enabled));
+    $("span", soundButton).textContent = enabled ? "on" : "off";
+    $("#replay-sound").setAttribute("aria-pressed", String(enabled));
+    $("#replay-sound").textContent = enabled ? "Sound on" : "Sound off";
+    audioStatus.textContent = message;
+    $("#replay-audio-status").textContent = message;
+  }
   let activeIndex = 0;
   let light = scenes[0].light;
   let energy = scenes[0].energy;
@@ -36,7 +45,7 @@
       if (enabled && !this.context) {
         const Audio = window.AudioContext || window.webkitAudioContext;
         if (!Audio) {
-          audioStatus.textContent = "Sound is unavailable in this browser. The full story is available silently.";
+          syncSound(false, "Sound is unavailable in this browser. The full story is available silently.");
           return;
         }
         try {
@@ -73,7 +82,7 @@
           console.error("Sound setup failed:", error);
           if (this.context) await this.context.close();
           this.context = null;
-          audioStatus.textContent = "Sound could not start. Continue silently or try Sound again.";
+          syncSound(false, "Sound could not start. Continue silently or try Sound again.");
           return;
         }
       }
@@ -92,21 +101,17 @@
         if (this.context) this.context.suspend().catch((suspendError) => console.error("Could not suspend unavailable audio:", suspendError));
         this.enabled = false;
         clearInterval(this.pulse);
-        soundButton.setAttribute("aria-pressed", "false");
-        $("span", soundButton).textContent = "off";
-        audioStatus.textContent = "Sound playback is unavailable. Continue silently or try Sound again.";
+        syncSound(false, "Sound playback is unavailable. Continue silently or try Sound again.");
         return;
       } finally {
         clearTimeout(startupTimer);
       }
       this.enabled = enabled;
-      soundButton.setAttribute("aria-pressed", String(enabled));
-      $("span", soundButton).textContent = enabled ? "on" : "off";
       clearInterval(this.pulse);
       if (enabled) this.pulse = setInterval(() => {
         if (!document.hidden) this.tone(55, 0.7, 0.035, "sine", 0, 42);
       }, 2600);
-      audioStatus.textContent = enabled ? "Soundscape on. Use Sound to mute at any time." : "Soundscape off.";
+      syncSound(enabled, enabled ? "Soundscape on. Use Sound to mute at any time." : "Soundscape off.");
     },
     tone(frequency, duration = 1, volume = 0.09, type = "sine", delay = 0, glide = 0) {
       if (!this.enabled || document.hidden) return;
@@ -141,6 +146,26 @@
   };
   soundButton.hidden = false;
   soundButton.addEventListener("click", () => sound.setEnabled(!sound.enabled));
+  $("#replay-sound").addEventListener("click", () => sound.setEnabled(!sound.enabled));
+
+  scenes.forEach(({ element }, index) => {
+    if (index === 9) return;
+    const motif = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const threshold = [1, 2, 4, 7, 8].includes(index);
+    motif.setAttribute("class", threshold ? "threshold" : "proof-path");
+    motif.setAttribute("viewBox", threshold ? "0 0 120 170" : "0 0 1200 120");
+    motif.setAttribute("aria-hidden", "true");
+    motif.innerHTML = threshold
+      ? '<path d="M20 160V60a40 40 0 0 1 80 0v100M60 26v134M10 160h100"/>'
+      : '<path d="M0 95C220 95 240 15 430 25S720 110 900 60 1080 25 1200 25"/>';
+    element.append(motif);
+  });
+  const sceneObserver = new IntersectionObserver((entries) => {
+    entries.forEach(({ target, isIntersecting }) => {
+      if (isIntersecting) target.classList.add("is-in");
+    });
+  }, { threshold: 0.06 });
+  scenes.forEach(({ element }) => sceneObserver.observe(element));
 
   const motionButton = document.createElement("button");
   motionButton.id = "motion";
@@ -166,24 +191,29 @@
     scrollRequested = false;
     const midpoint = innerHeight * 0.5;
     let index = 0;
+    const rects = scenes.map((scene) => scene.element.getBoundingClientRect());
     scenes.forEach((scene, i) => {
-      const rect = scene.element.getBoundingClientRect();
+      const rect = rects[i];
       if (rect.top <= midpoint) index = i;
-      if (rect.bottom > 0 && rect.top < innerHeight) {
+      const visible = rect.bottom > 0 && rect.top < innerHeight;
+      scene.element.classList.toggle("is-active", visible);
+      if (visible) {
         const progress = clamp((innerHeight - rect.top) / (innerHeight + rect.height));
         scene.element.style.setProperty("--local", progress);
+        scene.element.style.setProperty("--light-x", `${30 + progress * 50}%`);
+        scene.element.style.setProperty("--light-opacity", Math.sin(progress * Math.PI) * .9);
         scene.element.style.setProperty("--camera-y", motionPaused ? "0px" : `${(progress - 0.5) * 55}px`);
         scene.element.style.setProperty("--camera-scale", motionPaused ? "1" : String(1.02 + progress * 0.055));
       }
     });
     const scene = scenes[index];
-    const rect = scene.element.getBoundingClientRect();
+    const rect = rects[index];
     const progress = clamp((midpoint - rect.top) / rect.height);
     const next = scenes[Math.min(index + 1, scenes.length - 1)];
     targetLight = scene.light + (next.light - scene.light) * progress;
     targetEnergy = scene.energy + (next.energy - scene.energy) * progress;
     $("#story-light").value = targetLight;
-    $("#journey-progress").style.width = `${clamp((scrollY + innerHeight) / (document.documentElement.scrollHeight)) * 100}%`;
+    $("#journey-progress").style.transform = `scaleX(${clamp((scrollY + innerHeight) / document.documentElement.scrollHeight)})`;
     if (index !== activeIndex) {
       activeIndex = index;
       chapterLinks.forEach((link, i) => i === index ? link.setAttribute("aria-current", "location") : link.removeAttribute("aria-current"));
@@ -200,8 +230,8 @@
   const canvas = $("#embers");
   const context = canvas.getContext("2d");
   let width = innerWidth, height = innerHeight;
-  const particles = Array.from({ length: innerWidth < 700 ? 600 : 1500 }, () => ({
-    x: Math.random(), y: Math.random(), depth: Math.floor(Math.random() * 3), phase: Math.random() * Math.PI * 2,
+  const particles = Array.from({ length: 1500 }, () => ({
+    x: Math.random(), y: Math.random(), depth: Math.floor(Math.random() * 3), phase: Math.random() * Math.PI * 2, glow: Math.random(),
   }));
   let worldFrame = 0, lastFrame = 0;
   function resize() {
@@ -213,25 +243,36 @@
   }
   function drawWorld(now) {
     worldFrame = 0;
-    if (!context || motionPaused || document.hidden) return;
+    if (!context || motionPaused || document.hidden || $("#replay-dialog").open) return;
     const dt = Math.min(0.05, (now - (lastFrame || now)) / 1000);
     lastFrame = now;
     light += (targetLight - light) * dt * 2;
     energy += (targetEnergy - energy) * dt * 2;
     context.clearRect(0, 0, width, height);
-    for (const p of particles) {
+    const count = width < 700 ? 600 : 1500;
+    for (let i = 0; i < count; i++) {
+      const p = particles[i];
       const depth = (p.depth + 1) / 3;
       p.y = (p.y - dt * 0.012 * depth * energy + 1) % 1;
       const x = p.x * width + Math.sin(now / 2700 + p.phase) * 15 * depth;
       const y = ((p.y * height - scrollY * depth * 0.035) % height + height) % height;
-      context.globalAlpha = (0.08 + depth * 0.22) * (0.65 + 0.35 * Math.sin(now / 1900 + p.phase));
+      const wake = Math.max(0, Math.sin(now / 2300 + p.phase + activeIndex));
+      context.globalAlpha = (0.035 + depth * 0.14) * (0.3 + energy * .45) * (.4 + wake * .6);
       context.fillStyle = `hsl(${light} 72% ${57 + depth * 20}%)`;
       context.fillRect(x, y, depth * 1.7, depth * 1.7);
+      if (p.glow > .97 && wake > .75) {
+        context.globalAlpha *= .2;
+        const lantern = context.createRadialGradient(x, y, 0, x, y, 15 * depth);
+        lantern.addColorStop(0, `hsl(${light} 85% 70%)`);
+        lantern.addColorStop(1, `hsl(${light} 85% 70% / 0)`);
+        context.fillStyle = lantern;
+        context.fillRect(x - 15 * depth, y - 15 * depth, 30 * depth, 30 * depth);
+      }
     }
     requestWorld();
   }
   function requestWorld() {
-    if (!worldFrame && !motionPaused && !document.hidden) worldFrame = requestAnimationFrame(drawWorld);
+    if (!worldFrame && !motionPaused && !document.hidden && !$("#replay-dialog").open) worldFrame = requestAnimationFrame(drawWorld);
   }
   addEventListener("resize", resize);
   resize();
@@ -262,13 +303,68 @@
   const replay = $("#replay-dialog");
   const replayButton = $("#replay");
   let replayIndex = 0;
+  const replayDuration = scenes.reduce((total, scene) => total + scene.seconds, 0);
+  let sceneElapsed = 0, playbackTimer = 0, playbackLast = 0, playing = false;
   let narrationVersion = 0;
+  let speechStartupTimer = 0, speechEndTimer = 0;
   let speaking = false;
   const speechAvailable = typeof window.speechSynthesis?.speak === "function" && typeof window.SpeechSynthesisUtterance === "function";
   const speechStatus = $("#speech-status");
-  const keyboardHelp = "Arrow keys: previous / next. Home / End: first / last. Escape: close. Narration is optional.";
+  const keyboardHelp = "Play is optional. Arrow keys: previous / next. Home / End: first / last. Space: play / pause. Escape: close.";
+  $("#replay-progress").max = replayDuration;
+  function updatePlayback() {
+    const elapsed = scenes.slice(0, replayIndex).reduce((total, scene) => total + scene.seconds, 0) + sceneElapsed;
+    const format = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+    $("#replay-time").textContent = `${format(elapsed)} / ${format(replayDuration)}`;
+    $("#replay-progress").value = elapsed;
+    $("#replay-progress").textContent = `${Math.floor(elapsed)} of ${replayDuration} seconds`;
+    $("#replay-play").textContent = playing ? "Pause replay" : elapsed >= replayDuration ? "Play again" : elapsed ? "Resume replay" : "Play 10-minute replay";
+    $("#replay-play").setAttribute("aria-pressed", String(playing));
+  }
+  function pausePlayback() {
+    clearInterval(playbackTimer);
+    playing = false;
+    stopNarration();
+    updatePlayback();
+  }
+  function playbackTick() {
+    const now = performance.now();
+    sceneElapsed += (now - playbackLast) / 1000;
+    playbackLast = now;
+    while (sceneElapsed >= scenes[replayIndex].seconds) {
+      const overflow = sceneElapsed - scenes[replayIndex].seconds;
+      sceneElapsed = scenes[replayIndex].seconds;
+      if (speaking) { updatePlayback(); return; }
+      if (replayIndex === scenes.length - 1) {
+        pausePlayback();
+        speechStatus.textContent = "Replay complete. Return to the city, or play again.";
+        return;
+      }
+      showScene(replayIndex + 1);
+      sceneElapsed = $("#narrate-playback").checked ? 0 : overflow;
+      sound.cue(replayIndex === 9 ? "finale" : "scene");
+      if ($("#narrate-playback").checked) narrateScene();
+    }
+    updatePlayback();
+  }
+  function startPlayback() {
+    if (replayIndex === scenes.length - 1 && sceneElapsed >= scenes[replayIndex].seconds) showScene(0);
+    playing = true;
+    playbackLast = performance.now();
+    clearInterval(playbackTimer);
+    playbackTimer = setInterval(playbackTick, 250);
+    if ($("#narrate-playback").checked) narrateScene();
+    else speechStatus.textContent = "Ten-minute replay playing. Pause to read longer; navigation switches to manual mode.";
+    updatePlayback();
+  }
+  function navigateScene(index) {
+    pausePlayback();
+    showScene(index);
+  }
   function stopNarration() {
     narrationVersion++;
+    clearTimeout(speechStartupTimer);
+    clearTimeout(speechEndTimer);
     if (speechAvailable) speechSynthesis.cancel();
     speaking = false;
     sound.duck(false);
@@ -277,6 +373,7 @@
   }
   function showScene(index) {
     stopNarration();
+    sceneElapsed = 0;
     replayIndex = clamp(index, 0, scenes.length - 1);
     const scene = scenes[replayIndex];
     $("#replay-image").src = scene.image.getAttribute("src");
@@ -290,14 +387,16 @@
     }));
     $("#replay-count").textContent = `Act ${replayIndex + 1} of ${scenes.length}`;
     $("#replay-position").textContent = `${replayIndex + 1} / ${scenes.length}`;
-    $("#replay-progress").value = replayIndex + 1;
-    $("#replay-progress").textContent = `${replayIndex + 1} of ${scenes.length}`;
+    updatePlayback();
     $("#replay-select").value = String(replayIndex);
     $("#replay-prev").disabled = replayIndex === 0;
     $("#replay-next").disabled = replayIndex === scenes.length - 1;
     $(".replay-copy").scrollTop = 0;
     $(".replay-layout").scrollTop = 0;
     replay.scrollTop = 0;
+    const picture = $(".replay-picture");
+    picture.classList.remove("entering");
+    requestAnimationFrame(() => picture.classList.add("entering"));
     speechStatus.textContent = speechAvailable ? keyboardHelp : "Device narration is unavailable. The full recap and script are shown. " + keyboardHelp;
   }
   scenes.forEach((scene, index) => {
@@ -306,16 +405,27 @@
     $("#replay-select").append(option);
   });
   replayButton.hidden = false;
-  replayButton.addEventListener("click", () => { showScene(0); replay.showModal(); $("#replay-title").focus(); });
+  replayButton.addEventListener("click", () => {
+    pausePlayback(); showScene(0); replay.showModal(); $("#replay-title").focus();
+    cancelAnimationFrame(worldFrame); worldFrame = 0; lastFrame = 0;
+  });
   $("#close-replay").addEventListener("click", () => replay.close());
-  replay.addEventListener("close", () => { stopNarration(); replayButton.focus({ preventScroll: true }); });
-  $("#replay-prev").addEventListener("click", () => showScene(replayIndex - 1));
-  $("#replay-next").addEventListener("click", () => showScene(replayIndex + 1));
-  $("#replay-select").addEventListener("change", (event) => showScene(Number(event.target.value)));
+  replay.addEventListener("close", () => { pausePlayback(); requestWorld(); replayButton.focus({ preventScroll: true }); });
+  $("#replay-prev").addEventListener("click", () => navigateScene(replayIndex - 1));
+  $("#replay-next").addEventListener("click", () => navigateScene(replayIndex + 1));
+  $("#replay-select").addEventListener("change", (event) => navigateScene(Number(event.target.value)));
+  $("#replay-play").addEventListener("click", () => playing ? pausePlayback() : startPlayback());
+  $("#narrate-playback").addEventListener("change", (event) => {
+    stopNarration();
+    if (playing && event.target.checked) narrateScene();
+  });
   replay.addEventListener("keydown", (event) => {
     if (event.target.matches("select,input") || event.altKey || event.ctrlKey || event.metaKey) return;
     const moves = { ArrowRight: replayIndex + 1, PageDown: replayIndex + 1, ArrowLeft: replayIndex - 1, PageUp: replayIndex - 1, Home: 0, End: scenes.length - 1 };
-    if (Object.hasOwn(moves, event.key)) { event.preventDefault(); showScene(moves[event.key]); }
+    if (Object.hasOwn(moves, event.key)) { event.preventDefault(); navigateScene(moves[event.key]); }
+    if (event.code === "Space" && !event.target.matches("button,a")) {
+      event.preventDefault(); playing ? pausePlayback() : startPlayback();
+    }
   });
   function loadVoices() {
     const selected = $("#voice").value;
@@ -329,10 +439,14 @@
   } else {
     $("#narrate").disabled = true;
     $("#voice").disabled = true;
+    $("#narrate-playback").disabled = true;
   }
-  $("#voice").addEventListener("change", stopNarration);
-  $("#narrate").addEventListener("click", () => {
-    if (speaking) { stopNarration(); speechStatus.textContent = "Narration stopped. " + keyboardHelp; return; }
+  $("#voice").addEventListener("change", () => {
+    stopNarration();
+    speechStatus.textContent = "Voice changed. Choose Read this act to hear it, or continue with automatic narration on the next act.";
+  });
+  function narrateScene() {
+    stopNarration();
     const scene = scenes[replayIndex];
     const text = [scene.title, scene.recap, ...scene.script].join(". ").replace(/\([^)]*\)/g, "");
     const utterance = new SpeechSynthesisUtterance(text);
@@ -346,13 +460,31 @@
     $("#narrate").setAttribute("aria-pressed", "true");
     sound.duck(true);
     speechStatus.textContent = "Reading this act. You can stop, change act or close at any time.";
-    utterance.onend = () => { if (version === narrationVersion) { stopNarration(); speechStatus.textContent = "Reading finished. " + keyboardHelp; } };
-    utterance.onerror = (event) => {
+    const speechFailed = (reason) => {
       if (version !== narrationVersion) return;
       stopNarration();
-      speechStatus.textContent = `Narration unavailable (${event.error}). Read the text or choose another voice.`;
+      $("#narrate-playback").checked = false;
+      speechStatus.textContent = `Narration unavailable (${reason}). Read the text or choose another voice. Timed replay can continue silently.`;
     };
-    speechSynthesis.speak(utterance);
+    speechStartupTimer = setTimeout(() => speechFailed("voice did not start"), 8000);
+    utterance.onstart = () => {
+      if (version !== narrationVersion) return;
+      clearTimeout(speechStartupTimer);
+      speechEndTimer = setTimeout(() => speechFailed("voice did not finish"), Math.max(90000, text.length * 140));
+    };
+    utterance.onend = () => { if (version === narrationVersion) { stopNarration(); speechStatus.textContent = "Reading finished. " + keyboardHelp; } };
+    utterance.onerror = (event) => speechFailed(event.error);
+    try {
+      speechSynthesis.speak(utterance);
+    } catch (error) {
+      console.error("Narration playback failed:", error);
+      speechFailed(error.message);
+    }
+  }
+  $("#narrate").addEventListener("click", () => {
+    if (speaking) { stopNarration(); speechStatus.textContent = "Narration stopped. " + keyboardHelp; return; }
+    pausePlayback();
+    narrateScene();
   });
 
   const entrance = $("#entrance");
@@ -430,7 +562,8 @@
       cancelAnimationFrame(worldFrame); worldFrame = 0; lastFrame = 0;
       if (introRunning) { introElapsed += (performance.now() - introStart) / 1000; cancelAnimationFrame(introFrame); }
       if (sound.context) sound.context.suspend().catch((error) => { console.error(error); audioStatus.textContent = "Could not suspend audio. Use Sound to mute."; });
-      stopNarration();
+      pausePlayback();
+      if (replay.open) speechStatus.textContent = "Replay paused while this tab was hidden. Choose Resume replay when ready.";
     } else {
       requestWorld();
       if (introRunning) { introStart = performance.now(); introFrame = requestAnimationFrame(drawIntro); }

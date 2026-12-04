@@ -37,7 +37,7 @@ test("four door outcomes are simulated locally and selection invalidates old res
   await page.locator('input[name="method"][value="password"]').check();
   await expect(page.locator("#doors")).not.toHaveAttribute("data-outcome");
   expect(requests.every((url) => url.startsWith("http://127.0.0.1:4173/DDDBrisbane/"))).toBe(true);
-  expect(await page.locator('input:not([type="radio"])').count()).toBe(0);
+  expect(await page.locator('input[type="password"],input[type="text"],input[type="email"],form').count()).toBe(0);
 });
 
 test("replay includes every act, keyboard controls, focus containment and restoration", async ({ page }) => {
@@ -49,7 +49,8 @@ test("replay includes every act, keyboard controls, focus containment and restor
   await expect(page.locator("#close-replay")).toBeInViewport();
   for (let i = 1; i < 10; i++) {
     await page.keyboard.press("ArrowRight");
-    await expect(page.locator("#replay-progress")).toHaveAttribute("value", String(i + 1));
+    const elapsed = [0, 45, 90, 145, 205, 295, 340, 430, 485, 550][i];
+    await expect(page.locator("#replay-progress")).toHaveAttribute("value", String(elapsed));
     await expect(page.locator("#replay-image")).toBeVisible();
     expect(await page.locator("#replay-script").innerText()).not.toBe("");
   }
@@ -122,6 +123,13 @@ test("sound is gesture-only, can be muted during the intro, and resumes only whe
   await expect(page.locator("#sound")).toHaveAttribute("aria-pressed", "true");
   await page.locator("#sound").click();
   expect(await page.evaluate(() => window.audioContexts[0].state)).toBe("suspended");
+  await page.locator("#replay").click();
+  await expect(page.locator("#replay-sound")).toHaveAttribute("aria-pressed", "false");
+  await page.locator("#replay-sound").click();
+  await expect(page.locator("#sound")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#replay-sound")).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#replay-sound").click();
+  await expect(page.locator("#sound")).toHaveAttribute("aria-pressed", "false");
 });
 
 test("missing audio and narration have explicit, readable fallbacks", async ({ page }) => {
@@ -135,8 +143,11 @@ test("missing audio and narration have explicit, readable fallbacks", async ({ p
   await expect(page.locator("#audio-status")).toContainText("unavailable");
   await page.locator("#replay").click();
   await expect(page.locator("#narrate")).toBeDisabled();
+  await expect(page.locator("#narrate-playback")).toBeDisabled();
   await expect(page.locator("#speech-status")).toContainText("Device narration is unavailable");
   await expect(page.locator("#replay-script")).not.toBeEmpty();
+  await page.locator("#replay-sound").click();
+  await expect(page.locator("#replay-audio-status")).toContainText("unavailable");
 });
 
 test("narration uses the selected voice and ignores stale callbacks after navigation", async ({ page }) => {
@@ -247,13 +258,102 @@ test("cinematic frames fit desktop and mobile without horizontal overflow", asyn
   await page.waitForTimeout(1200);
   await shot("cold-open");
   await page.locator("#skip-intro").click();
+  await page.waitForTimeout(1500);
   await shot("hero");
   for (const [id, name] of [["doors", "two-doors"], ["daylight", "finale"]]) {
     await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(1500);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await shot(name);
   }
   await page.locator("#replay").click();
+  await page.waitForTimeout(1700);
   await shot("replay");
+});
+
+test("ten-minute replay advances, pauses, resumes, completes and supports manual navigation", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.clock.install();
+  await page.goto("./");
+  await page.locator("#replay").click();
+  await expect(page.locator("#replay-progress")).toHaveAttribute("max", "600");
+  await page.locator("#replay-title").press("Space");
+  await expect(page.locator("#replay-play")).toHaveAttribute("aria-pressed", "true");
+  await page.clock.fastForward(46000);
+  await expect(page.locator("#replay-position")).toHaveText("2 / 10");
+  await expect(page.locator("#replay-time")).toHaveText("0:46 / 10:00");
+  await page.locator("#replay-play").click();
+  await page.clock.fastForward(90000);
+  await expect(page.locator("#replay-time")).toHaveText("0:46 / 10:00");
+  await page.locator("#replay-play").click();
+  await page.clock.fastForward(55000);
+  await expect(page.locator("#replay-position")).toHaveText("3 / 10");
+  await page.locator("#replay-next").click();
+  await expect(page.locator("#replay-play")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#replay-time")).toHaveText("2:25 / 10:00");
+  await page.locator("#replay-play").click();
+  await page.clock.fastForward(455000);
+  await expect(page.locator("#replay-time")).toHaveText("10:00 / 10:00");
+  await expect(page.locator("#speech-status")).toContainText("Replay complete");
+  await expect(page.locator("#replay-play")).toHaveText("Play again");
+  await page.locator("#replay-play").click();
+  await expect(page.locator("#replay-position")).toHaveText("1 / 10");
+  await page.locator("#close-replay").click();
+  await expect(page.locator("#replay-dialog")).not.toBeVisible();
+  await page.clock.fastForward(60000);
+  await page.locator("#replay").click();
+  await expect(page.locator("#replay-time")).toHaveText("0:00 / 10:00");
+  await expect(page.locator("#replay-play")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("timed narration waits for speech and stalled voices fall back without blocking", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.clock.install();
+  await page.addInitScript(() => {
+    window.spokenUtterances = [];
+    Object.defineProperty(window, "SpeechSynthesisUtterance", { value: class { constructor(text) { this.text = text; } } });
+    Object.defineProperty(window, "speechSynthesis", { value: {
+      getVoices: () => [], addEventListener() {}, cancel() {},
+      speak(utterance) { window.spokenUtterances.push(utterance); },
+    } });
+  });
+  await page.goto("./");
+  await page.locator("#replay").click();
+  await page.locator("#narrate-playback").check();
+  await page.locator("#replay-play").click();
+  await page.evaluate(() => window.spokenUtterances[0].onstart());
+  await page.clock.fastForward(46000);
+  await expect(page.locator("#replay-position")).toHaveText("1 / 10");
+  await expect(page.locator("#replay-time")).toHaveText("0:45 / 10:00");
+  await page.evaluate(() => window.spokenUtterances[0].onend());
+  await page.clock.fastForward(250);
+  await expect(page.locator("#replay-position")).toHaveText("2 / 10");
+  await page.clock.fastForward(8250);
+  await expect(page.locator("#speech-status")).toContainText("voice did not start");
+  await expect(page.locator("#narrate-playback")).not.toBeChecked();
+  await page.clock.fastForward(45000);
+  await expect(page.locator("#replay-position")).toHaveText("3 / 10");
+});
+
+test("hidden tabs pause replay without elapsed-time jumps", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.clock.install();
+  await page.goto("./");
+  await page.locator("#replay").click();
+  await page.locator("#replay-play").click();
+  await page.clock.fastForward(10000);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.locator("#replay-play")).toHaveAttribute("aria-pressed", "false");
+  await page.clock.fastForward(120000);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.locator("#replay-time")).toHaveText("0:10 / 10:00");
+  await page.locator("#replay-play").click();
+  await page.clock.fastForward(10000);
+  await expect(page.locator("#replay-time")).toHaveText("0:20 / 10:00");
 });
