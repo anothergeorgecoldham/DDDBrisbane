@@ -6,12 +6,10 @@ The static DDD Brisbane 2026 talk companion for George Coldham's **Why passkeys 
 
 The complete story, the [original slides](passkeys-slides.pdf), sources and contact links are available without JavaScript. The original 20 `scene-*.webp` assets remain in the repository; the narrative uses single-image or text-only scenes rather than small inset collages. JavaScript progressively adds:
 
-- An eight-second, immediately skippable entrance, with a silent-first sound choice.
 - Full-height, image-led scenes and image-free pauses with a wide, slowly moving atmospheric light field and three-depth lantern wakes. Light and particle intensity change with the story; chapter progress and the story-light meter are illustrative, not security telemetry.
 - A local-only password/passkey illustration using reserved example domains. No credential fields, real sign-in, WebAuthn calls, analytics or submitted data.
-- Optional synthesised sound, started only after the visitor chooses it, with a persistent sound toggle. Spoken narration and timed replay are intentionally not included.
 
-Reduced motion bypasses the entrance, stops the animated background and keeps the story readable; **Pause motion** provides the same control at any time. Hidden tabs pause the world and audio. No external runtime dependencies or font requests are needed. Fraunces is self-hosted under the [SIL Open Font License](fonts/OFL.txt); the existing 1080 x 608 artwork and PDF are unchanged.
+The story opens directly without sound. Reduced motion stops the animated background and keeps the story readable; **Pause motion** provides the same control at any time. Hidden tabs pause the animation. No external runtime dependencies or font requests are needed. Fraunces is self-hosted under the [SIL Open Font License](fonts/OFL.txt); the existing 1080 x 608 artwork and PDF are unchanged.
 
 ## Local preview and verification
 
@@ -30,7 +28,7 @@ npx playwright install chromium firefox webkit
 npm test
 ```
 
-Playwright checks Chromium desktop (1440 x 900) and mobile (390 x 844), Firefox desktop, and WebKit desktop and mobile, plus a 320px layout in each project. Coverage includes all four door outcomes, full-height image and text scenes, focus restoration, reduced motion, audio opt-in/fallbacks (including stalled startup), no-JavaScript reading, automated axe accessibility, project-relative assets and the PDF. On Linux, missing browser libraries can be installed with `npx playwright install-deps firefox webkit`. WebKit testing is not a substitute for Safari on an Apple device. Screenshots are attached to the test results; set `SCREENSHOT_DIR` to retain named review frames elsewhere. Automated audio checks do not replace listening or a manual screen-reader pass.
+Playwright checks Chromium desktop (1440 x 900) and mobile (390 x 844), Firefox desktop, and WebKit desktop and mobile, plus a 320px layout in each project. Coverage includes direct entry without audio, all four door outcomes, full-height image and text scenes, reduced motion, no-JavaScript reading, automated axe accessibility, project-relative assets and the PDF. On Linux, missing browser libraries can be installed with `npx playwright install-deps firefox webkit`. WebKit testing is not a substitute for Safari on an Apple device. Screenshots are attached to the test results; set `SCREENSHOT_DIR` to retain named review frames elsewhere.
 
 ## Publishing
 

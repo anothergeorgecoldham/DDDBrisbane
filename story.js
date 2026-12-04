@@ -12,8 +12,6 @@
     energy: Number(element.dataset.energy),
   }));
   const chapterLinks = $$(".chapter-nav a");
-  const soundButton = $("#sound");
-  const audioStatus = $("#audio-status");
   let activeIndex = 0;
   let motionPaused = motionPreference.matches;
   let light = scenes[0].light;
@@ -21,130 +19,12 @@
   let targetLight = light;
   let targetEnergy = energy;
 
-  const sound = {
-    context: null,
-    enabled: false,
-    pulse: null,
-    async setEnabled(enabled) {
-      if (enabled && !this.context) {
-        const Audio = window.AudioContext || window.webkitAudioContext;
-        if (!Audio) {
-          syncSound(false, "Sound is unavailable in this browser. The full story is available silently.");
-          return;
-        }
-        try {
-          const context = this.context = new Audio();
-          this.master = context.createGain();
-          this.master.gain.value = 0.4;
-          const compressor = context.createDynamicsCompressor();
-          this.master.connect(compressor).connect(context.destination);
-          const reverb = context.createConvolver();
-          const length = Math.floor(context.sampleRate * 2.4);
-          const impulse = context.createBuffer(2, length, context.sampleRate);
-          for (let channel = 0; channel < 2; channel++) {
-            const data = impulse.getChannelData(channel);
-            for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / length) ** 3;
-          }
-          reverb.buffer = impulse;
-          this.wet = context.createGain();
-          this.wet.gain.value = 0.35;
-          this.wet.connect(reverb).connect(this.master);
-          this.bed = context.createGain();
-          this.bed.gain.value = 0.025;
-          const filter = context.createBiquadFilter();
-          filter.frequency.value = 320;
-          filter.type = "lowpass";
-          filter.connect(this.bed).connect(this.master);
-          [55, 82.4, 110.3].forEach((frequency) => {
-            const oscillator = context.createOscillator();
-            oscillator.type = "triangle";
-            oscillator.frequency.value = frequency;
-            oscillator.connect(filter);
-            oscillator.start();
-          });
-        } catch (error) {
-          console.error("Sound setup failed:", error);
-          if (this.context) await this.context.close();
-          this.context = null;
-          syncSound(false, "Sound could not start. Continue silently or try Sound again.");
-          return;
-        }
-      }
-
-      let startupTimer;
-      try {
-        if (this.context && enabled) {
-          await Promise.race([
-            this.context.resume(),
-            new Promise((_, reject) => {
-              startupTimer = setTimeout(() => reject(new Error("Audio startup timed out")), 1500);
-            }),
-          ]);
-        } else if (this.context) {
-          await this.context.suspend();
-        }
-      } catch (error) {
-        console.error("Sound playback failed:", error);
-        if (this.context) this.context.suspend().catch((suspendError) => console.error("Could not suspend unavailable audio:", suspendError));
-        this.enabled = false;
-        clearInterval(this.pulse);
-        syncSound(false, "Sound playback is unavailable. Continue silently or try Sound again.");
-        return;
-      } finally {
-        clearTimeout(startupTimer);
-      }
-
-      this.enabled = enabled;
-      clearInterval(this.pulse);
-      if (enabled) this.pulse = setInterval(() => {
-        if (!document.hidden) this.tone(55, 0.7, 0.035, "sine", 0, 42);
-      }, 2600);
-      syncSound(enabled, enabled ? "Soundscape on. Use Sound to mute at any time." : "Soundscape off.");
-    },
-    tone(frequency, duration = 1, volume = 0.09, type = "sine", delay = 0, glide = 0) {
-      if (!this.enabled || document.hidden) return;
-      const context = this.context;
-      const at = context.currentTime + delay;
-      const oscillator = context.createOscillator();
-      const envelope = context.createGain();
-      oscillator.type = type;
-      oscillator.frequency.setValueAtTime(frequency, at);
-      if (glide) oscillator.frequency.exponentialRampToValueAtTime(glide, at + duration);
-      envelope.gain.setValueAtTime(0.0001, at);
-      envelope.gain.exponentialRampToValueAtTime(volume, at + Math.min(0.08, duration / 4));
-      envelope.gain.exponentialRampToValueAtTime(0.0001, at + duration);
-      oscillator.connect(envelope);
-      envelope.connect(this.master);
-      envelope.connect(this.wet);
-      oscillator.start(at);
-      oscillator.stop(at + duration + 0.05);
-      oscillator.onended = () => { oscillator.disconnect(); envelope.disconnect(); };
-    },
-    cue(kind) {
-      if (kind === "opening") [164.8, 220, 246.94].forEach((f, i) => this.tone(f, 1.6, 0.1, "triangle", i * 0.28));
-      if (kind === "turn") this.tone(170, 1.6, 0.12, "sawtooth", 0, 47);
-      if (kind === "scene") this.tone(329.6, 1.1, 0.045, "triangle");
-      if (kind === "verified") [220, 329.6, 440].forEach((f, i) => this.tone(f, 0.8, 0.08, "triangle", i * 0.12));
-      if (kind === "blocked") this.tone(146.8, 0.8, 0.09, "triangle", 0, 110);
-      if (kind === "finale") [164.8, 220, 277.18, 329.6, 440].forEach((f, i) => this.tone(f, 4, 0.09, "sine", i * 0.2));
-    },
-  };
-
-  function syncSound(enabled, message) {
-    soundButton.setAttribute("aria-pressed", String(enabled));
-    $("span", soundButton).textContent = enabled ? "on" : "off";
-    audioStatus.textContent = message;
-  }
-
-  soundButton.hidden = false;
-  soundButton.addEventListener("click", () => sound.setEnabled(!sound.enabled));
-
   const motionButton = document.createElement("button");
   motionButton.id = "motion";
   motionButton.type = "button";
   motionButton.textContent = "Pause motion";
   motionButton.setAttribute("aria-pressed", String(motionPaused));
-  soundButton.before(motionButton);
+  $(".hud-actions").prepend(motionButton);
 
   const canvas = $("#embers");
   const context = canvas.getContext("2d");
@@ -258,7 +138,6 @@
       $("#chapter-number").textContent = `${String(index + 1).padStart(2, "0")} / ${String(scenes.length).padStart(2, "0")}`;
       $("#chapter-name").textContent = scene.name;
       $("#world-label").textContent = index === scenes.length - 1 ? "Daylight / moving on" : index < 3 ? "Dusk / approaching" : index === 11 ? "Low light / the way back" : "Lamplight / finding proof";
-      sound.cue(index === scenes.length - 1 ? "finale" : index === 2 || index === 11 ? "turn" : "scene");
     }
     requestWorld();
   }
@@ -288,7 +167,6 @@
       cancelAnimationFrame(worldFrame);
       worldFrame = 0;
       lastFrame = 0;
-      if (introRunning) finishIntro();
     }
     updateScroll();
   }
@@ -322,111 +200,6 @@
     $("#doors").dataset.outcome = state;
     $("#result-title").textContent = title;
     $("#result-copy").textContent = copy;
-    sound.cue(state === "verified" ? "verified" : state === "blocked" ? "blocked" : "turn");
-  });
-
-  const entrance = $("#entrance");
-  [entrance].forEach((dialog) => dialog.addEventListener("keydown", (event) => {
-    if (event.key !== "Tab") return;
-    const controls = $$('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),[tabindex="0"]', dialog).filter((control) => control.getClientRects().length);
-    const first = controls[0];
-    const last = controls[controls.length - 1];
-    if (!first) return;
-    if (event.shiftKey && (document.activeElement === first || !controls.includes(document.activeElement))) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (document.activeElement === last || !controls.includes(document.activeElement))) {
-      event.preventDefault();
-      first.focus();
-    }
-  }));
-
-  let introRunning = false;
-  let introFrame = 0;
-  let introStart = 0;
-  let introElapsed = 0;
-  let cueIndex = 0;
-  const cues = [
-    [0, "A city of doors.", "We only wanted to get on with our day.", "opening"],
-    [2.7, "Which place can we trust?", "A familiar face. A different place.", "turn"],
-    [5.4, "A different kind of key.", "What if the proof knew where it belonged?", "verified"],
-  ];
-
-  function finishIntro() {
-    introRunning = false;
-    cancelAnimationFrame(introFrame);
-    if (entrance.open) entrance.close();
-    $("#title").focus({ preventScroll: true });
-  }
-
-  function drawIntro(now) {
-    if (!introRunning || document.hidden) return;
-    const elapsed = introElapsed + (now - introStart) / 1000;
-    while (cueIndex < cues.length && elapsed >= cues[cueIndex][0]) {
-      const [, title, caption, cue] = cues[cueIndex++];
-      $("#entrance-title").textContent = title;
-      $("#entrance-caption").textContent = caption;
-      entrance.classList.toggle("arriving", cueIndex === 2);
-      sound.cue(cue);
-    }
-
-    const introCanvas = $("#intro-light");
-    const introContext = introCanvas.getContext("2d");
-    if (introContext) {
-      const progress = clamp(elapsed / 8);
-      const x = innerWidth * (progress * 1.55 - 0.25);
-      const spread = innerWidth * 0.72;
-      const wash = introContext.createLinearGradient(x - spread, 0, x + spread, 0);
-      wash.addColorStop(0, "rgba(239,185,116,0)");
-      wash.addColorStop(0.42, "rgba(239,185,116,0.015)");
-      wash.addColorStop(0.5, "rgba(239,185,116,0.16)");
-      wash.addColorStop(0.58, "rgba(239,185,116,0.015)");
-      wash.addColorStop(1, "rgba(239,185,116,0)");
-      introContext.clearRect(0, 0, innerWidth, innerHeight);
-      introContext.fillStyle = wash;
-      introContext.fillRect(0, 0, innerWidth, innerHeight);
-      introContext.strokeStyle = "rgba(239,185,116,0.16)";
-      introContext.lineWidth = innerHeight * 0.12;
-      introContext.beginPath();
-      introContext.moveTo(0, innerHeight * (0.35 + Math.sin(elapsed) * 0.04));
-      introContext.bezierCurveTo(innerWidth * 0.3, innerHeight * 0.24, innerWidth * 0.68, innerHeight * 0.48, innerWidth, innerHeight * 0.34);
-      introContext.stroke();
-    }
-
-    if (elapsed >= 8) {
-      finishIntro();
-      return;
-    }
-    introFrame = requestAnimationFrame(drawIntro);
-  }
-
-  async function beginIntro(withSound) {
-    $("#entry-options").hidden = true;
-    $("#skip-intro").focus();
-    if (withSound) await sound.setEnabled(true);
-    if (!entrance.open) return;
-    $("#intro-mute").hidden = !sound.enabled;
-    entrance.classList.add("running");
-    const introCanvas = $("#intro-light");
-    const ratio = Math.min(devicePixelRatio || 1, 1.5);
-    introCanvas.width = innerWidth * ratio;
-    introCanvas.height = innerHeight * ratio;
-    introCanvas.getContext("2d").setTransform(ratio, 0, 0, ratio, 0, 0);
-    introRunning = true;
-    introStart = performance.now();
-    introFrame = requestAnimationFrame(drawIntro);
-  }
-
-  $("#enter-silently").addEventListener("click", () => beginIntro(false));
-  $("#enter-sound").addEventListener("click", () => beginIntro(true));
-  $("#intro-mute").addEventListener("click", async () => {
-    await sound.setEnabled(!sound.enabled);
-    $("#intro-mute").textContent = sound.enabled ? "Mute sound" : "Enable sound";
-  });
-  $("#skip-intro").addEventListener("click", finishIntro);
-  entrance.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    finishIntro();
   });
 
   document.addEventListener("visibilitychange", () => {
@@ -435,29 +208,12 @@
       cancelAnimationFrame(worldFrame);
       worldFrame = 0;
       lastFrame = 0;
-      if (introRunning) {
-        introElapsed += (performance.now() - introStart) / 1000;
-        cancelAnimationFrame(introFrame);
-      }
-      if (sound.context) sound.context.suspend().catch((error) => {
-        console.error(error);
-        audioStatus.textContent = "Could not suspend audio. Use Sound to mute.";
-      });
     } else {
       requestWorld();
-      if (introRunning) {
-        introStart = performance.now();
-        introFrame = requestAnimationFrame(drawIntro);
-      }
-      if (sound.enabled) sound.context.resume().catch((error) => {
-        console.error(error);
-        audioStatus.textContent = "Audio paused by your browser. Toggle Sound to resume.";
-      });
     }
   });
 
   document.documentElement.classList.add("enhanced");
   resizeCanvas();
   applyMotion();
-  if (!motionPreference.matches && !location.hash && typeof entrance.showModal === "function") entrance.showModal();
 })();

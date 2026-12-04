@@ -2,21 +2,20 @@ const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
 const path = require("node:path");
 
-async function skipEntrance(page) {
+test("the story opens immediately without sound or an entrance prompt", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "AudioContext", { get() { throw new Error("Audio must not be accessed"); } });
+    Object.defineProperty(window, "webkitAudioContext", { get() { throw new Error("Audio must not be accessed"); } });
+  });
   await page.goto("./");
-  await page.getByRole("button", { name: "Skip intro" }).click();
-}
-
-test("cold open is skippable, silent by default, timed, and restores focus", async ({ page }) => {
-  await page.goto("./");
-  await expect(page.locator("#entrance")).toBeVisible();
-  await expect(page.locator("#sound")).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator("#intro-light")).toBeVisible();
-  await page.getByRole("button", { name: "Enter silently" }).click();
-  await expect(page.locator("#entry-options")).toBeHidden();
-  await expect(page.locator("#entrance-title")).toHaveText("Which place can we trust?", { timeout: 5000 });
-  await expect(page.locator("#entrance")).not.toBeVisible({ timeout: 7000 });
-  await expect(page.locator("#title")).toBeFocused();
+  await expect(page.locator("#title")).toBeInViewport();
+  await expect(page.locator("dialog, #sound, audio, video")).toHaveCount(0);
+  await page.locator("#doors").scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: "Try this door" }).click();
+  await page.locator("#daylight").scrollIntoViewIfNeeded();
+  expect(errors).toEqual([]);
 });
 
 test("four door outcomes are simulated locally without decorative door animation", async ({ page }) => {
@@ -47,7 +46,7 @@ test("speech narration and timed replay are fully removed", async ({ page }) => 
   await page.addInitScript(() => {
     Object.defineProperty(window, "speechSynthesis", { get() { throw new Error("Narration must not be accessed"); } });
   });
-  await skipEntrance(page);
+  await page.goto("./");
   await expect(page.locator("#replay-dialog, #replay, #narrate, #voice")).toHaveCount(0);
   expect(await page.locator("body").innerText()).not.toMatch(/narrat|voice choice|replay the talk/i);
   expect(await page.locator("script[src='story.js']").evaluate(async (script) => (await (await fetch(script.src)).text()).match(/speechSynthesis|SpeechSynthesis|narrat|replay-dialog/i))).toBeNull();
@@ -55,7 +54,7 @@ test("speech narration and timed replay are fully removed", async ({ page }) => 
 
 test("image-led and text-only story scenes fill a viewport without collage in act two", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await skipEntrance(page);
+  await page.goto("./");
   await expect(page.locator("main .act")).toHaveCount(13);
   await expect(page.locator("#chapter-number")).toHaveText("01 / 13");
   expect(await page.locator("#secret img").count()).toBe(1);
@@ -80,10 +79,10 @@ test("small screens and zoom-sized layouts keep content and navigation usable", 
   expect(await page.locator("#secret").evaluate((scene) => scene.getBoundingClientRect().height)).toBeGreaterThanOrEqual(640);
 });
 
-test("reduced motion bypasses the intro and pause motion stops ambient effects", async ({ page }) => {
+test("reduced motion and pause motion stop ambient effects", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("./");
-  await expect(page.locator("#entrance")).not.toBeVisible();
+  await expect(page.locator("#title")).toBeVisible();
   await expect(page.locator("#embers")).toBeHidden();
   expect(await page.locator(".hero .world-art").evaluate((el) => getComputedStyle(el).transform)).toBe("none");
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -91,47 +90,6 @@ test("reduced motion bypasses the intro and pause motion stops ambient effects",
   await page.locator("#motion").click();
   await expect(page.locator("#embers")).toBeHidden();
   await expect(page.locator("body")).toHaveClass("paused");
-});
-
-test("sound is opt-in and can be muted during the intro or story", async ({ page }) => {
-  await page.addInitScript(() => {
-    const OriginalAudio = window.AudioContext;
-    window.audioContexts = [];
-    window.AudioContext = class extends OriginalAudio {
-      constructor(...args) { super(...args); window.audioContexts.push(this); }
-    };
-  });
-  await page.goto("./");
-  expect(await page.evaluate(() => window.audioContexts.length)).toBe(0);
-  await page.locator("#enter-sound").click();
-  await expect(page.locator("#entrance")).toHaveClass(/running/);
-  if (await page.locator("#sound").getAttribute("aria-pressed") === "false") {
-    await expect(page.locator("#audio-status")).toContainText("Sound playback is unavailable");
-    await expect(page.locator("#intro-mute")).toBeHidden();
-    await page.locator("#skip-intro").click();
-    await expect(page.locator("#entrance")).not.toBeVisible();
-    return;
-  }
-  await expect(page.locator("#intro-mute")).toBeVisible();
-  expect(await page.evaluate(() => window.audioContexts[0].state)).toBe("running");
-  await page.locator("#intro-mute").click();
-  await expect(page.locator("#sound")).toHaveAttribute("aria-pressed", "false");
-  expect(await page.evaluate(() => window.audioContexts[0].state)).toBe("suspended");
-  await page.locator("#skip-intro").click();
-  await page.locator("#sound").click();
-  await expect(page.locator("#sound")).toHaveAttribute("aria-pressed", "true");
-  await page.locator("#sound").click();
-  expect(await page.evaluate(() => window.audioContexts[0].state)).toBe("suspended");
-});
-
-test("missing audio has an explicit, readable fallback", async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(window, "AudioContext", { value: undefined });
-    Object.defineProperty(window, "webkitAudioContext", { value: undefined });
-  });
-  await skipEntrance(page);
-  await page.locator("#sound").click();
-  await expect(page.locator("#audio-status")).toContainText("unavailable");
 });
 
 test("story works without JavaScript and keeps its factual explanation available", async ({ browser, baseURL }, testInfo) => {
@@ -142,7 +100,7 @@ test("story works without JavaScript and keeps its factual explanation available
   await expect(page.getByText("All four outcomes")).toBeVisible();
   await expect(page.locator("#lab-controls")).toBeHidden();
   await expect(page.locator(".pdf-fallback")).toBeVisible();
-  await expect(page.locator("#entrance")).not.toBeVisible();
+  await expect(page.locator("#title")).toBeVisible();
   expect(await page.locator("#secret img").count()).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await context.close();
@@ -151,7 +109,7 @@ test("story works without JavaScript and keeps its factual explanation available
 test("project base path, artwork, font, PDF and contact links are intact", async ({ page, request }) => {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await skipEntrance(page);
+  await page.goto("./");
   for (const url of ["style.css", "story.js", "fonts/fraunces.ttf", ...Array.from({ length: 20 }, (_, i) => `scene-${String(i + 1).padStart(2, "0")}.webp`)]) {
     expect((await request.get(url)).status(), url).toBe(200);
   }
@@ -165,7 +123,7 @@ test("project base path, artwork, font, PDF and contact links are intact", async
 });
 
 test("accessible reading and interaction surfaces have no automated violations", async ({ page }) => {
-  await skipEntrance(page);
+  await page.goto("./");
   for (const target of ["#top", "#secret", "#proof", "#doors", "#explanation", "#daylight"]) {
     await page.locator(target).scrollIntoViewIfNeeded();
     const results = await new AxeBuilder({ page }).analyze();
@@ -182,8 +140,6 @@ test("full-screen compositions read clearly on desktop and mobile", async ({ pag
   };
   await page.goto("./");
   await page.evaluate(() => document.fonts.ready);
-  await shot("entry-gate");
-  await page.locator("#skip-intro").click();
   await page.waitForTimeout(1000);
   for (const [id, name] of [
     ["top", "hero"],
